@@ -56,12 +56,6 @@ func initMCPSessions(ctx context.Context, params *core.Parameters) error {
 		defer spinner.Stop()
 	}
 
-	// Get the current working directory for AddRoots
-	cwd, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("failed to get current working directory: %v", err)
-	}
-
 	// Parallel startup of sessions
 	g, gCtx := errgroup.WithContext(ctx)
 	var mu sync.Mutex
@@ -73,28 +67,14 @@ func initMCPSessions(ctx context.Context, params *core.Parameters) error {
 			var connErr error
 
 			options := mcp.ClientOptions{
-				// deprecated under SEP-2577 but supported during the transition window
-				Capabilities: &mcp.ClientCapabilities{
-					RootsV2:  &mcp.RootCapabilities{ListChanged: false},
-					Sampling: &mcp.SamplingCapabilities{},
-				},
-				CreateMessageHandler: genSampling,
-				ElicitationHandler:   genElicitation,
-			}
-			if params.Verbose && params.Tool {
-				// deprecated under SEP-2577 but kept for verbose output
-				options.LoggingMessageHandler = genLoggingHandler
+				Capabilities:       &mcp.ClientCapabilities{},
+				ElicitationHandler: genElicitation,
 			}
 
 			client := mcp.NewClient(
 				&mcp.Implementation{Name: filepath.Base(os.Args[0]), Version: Version},
 				&options,
 			)
-
-			client.AddRoots(&mcp.Root{
-				Name: "gen",
-				URI:  "file://" + filepath.ToSlash(cwd),
-			})
 
 			parts, err := shlex.Split(srvStr)
 			if err != nil || len(parts) == 0 {
@@ -249,10 +229,6 @@ func sigMCPTool(tool *mcp.Tool) string {
 		return fmt.Sprintf("  • %s", tool.Name)
 	}
 	return fmt.Sprintf("  • %s %s", tool.Name, strings.Join(params, ", "))
-}
-
-func genLoggingHandler(_ context.Context, r *mcp.LoggingMessageRequest) {
-	fmt.Fprintf(os.Stderr, infos("[MCP %v] %+v\n"), r.Params.Level, r.Params.Data)
 }
 
 // invokeMCPTool looks for a tool across MCP sessions matching the provided FunctionCall signature.
@@ -431,92 +407,6 @@ func convertMCPType(val string, t string) (any, error) {
 		return v, nil
 	}
 	return nil, fmt.Errorf("unsupported MCP type %s", t)
-}
-
-// genSampling message callback for MCP servers.
-func genSampling(ctx context.Context, req *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) {
-	params, _ := ctx.Value(core.ParamsKey).(*core.Parameters)
-
-	client, err := core.GetGenClient(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("genSampling: failed to get genai client: %w", err)
-	}
-
-	p := req.Params
-	if p == nil || len(p.Messages) == 0 {
-		return nil, fmt.Errorf("genSampling: prompt missing")
-	}
-
-	var contents []*genai.Content
-	for _, msg := range p.Messages {
-		if msg == nil || msg.Content == nil {
-			continue
-		}
-		role := genai.Role(genai.RoleUser)
-		if msg.Role == "assistant" {
-			role = genai.Role(genai.RoleModel)
-		}
-		var parts []*genai.Part
-		switch c := msg.Content.(type) {
-		case *mcp.TextContent:
-			parts = append(parts, genai.NewPartFromText(c.Text))
-		case *mcp.ImageContent:
-			parts = append(parts, genai.NewPartFromBytes(c.Data, c.MIMEType))
-		case *mcp.EmbeddedResource:
-			if c.Resource != nil {
-				if len(c.Resource.Text) > 0 {
-					parts = append(parts, genai.NewPartFromText(c.Resource.Text))
-				} else if len(c.Resource.Blob) > 0 {
-					parts = append(parts, genai.NewPartFromBytes(c.Resource.Blob, c.Resource.MIMEType))
-				}
-			}
-		}
-		if len(parts) > 0 {
-			contents = append(contents, genai.NewContentFromParts(parts, role))
-		}
-	}
-
-	if len(contents) == 0 {
-		return nil, fmt.Errorf("genSampling: no valid text or media parts found in messages")
-	}
-
-	modelName := params.GenModel
-	cfg := &genai.GenerateContentConfig{}
-	if p.SystemPrompt != "" {
-		cfg.SystemInstruction = genai.NewContentFromText(p.SystemPrompt, genai.RoleUser)
-	}
-	if p.Temperature > 0 {
-		t := float32(p.Temperature)
-		cfg.Temperature = &t
-	}
-	if p.MaxTokens > 0 {
-		cfg.MaxOutputTokens = int32(p.MaxTokens)
-	}
-	if len(p.StopSequences) > 0 {
-		cfg.StopSequences = p.StopSequences
-	}
-
-	res, err := client.Models.GenerateContent(ctx, modelName, contents, cfg)
-	if err != nil {
-		return nil, err
-	}
-
-	var outText strings.Builder
-	if len(res.Candidates) > 0 && res.Candidates[0].Content != nil {
-		for _, pt := range res.Candidates[0].Content.Parts {
-			if !pt.Thought && pt.Text != "" {
-				outText.WriteString(pt.Text)
-			}
-		}
-	}
-
-	return &mcp.CreateMessageResult{
-		Content: &mcp.TextContent{
-			Text: outText.String(),
-		},
-		Model: modelName,
-		Role:  "assistant",
-	}, nil
 }
 
 // genElicitation callback for MCP servers that request inputs not supplied via -p.

@@ -108,11 +108,6 @@ The following client capabilities are supported:
 - [x] resources & prompts
 - [x] multimodal content (SEP-2106)
 
-Legacy Compatibility (SEP-2577)
-- [x] current working directory advertised as root
-- [x] sampling: message creation using model defined by `-m`
-- [x] logging: server message forwarding under `-V`
-
 ## Usage
 ```
 Usage: gen [options] <prompt>
