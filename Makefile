@@ -8,7 +8,7 @@ BINARY = gen
 NEWTAG := $(shell git describe --abbrev=0 --tags)
 OLDTAG := $(shell $(RELEASE_TOOL) release list -L 1 --json tagName -q ."[].tagName")
 
-NIX_BINARIES = linux-amd64-$(BINARY) darwin-amd64-$(BINARY)
+NIX_BINARIES = linux-amd64-$(BINARY) linux-arm64-$(BINARY) darwin-arm64-$(BINARY)
 WIN_BINARIES = windows-amd64-$(BINARY).exe
 COMPRESSED_BINARIES = $(NIX_BINARIES:%=%.bz2) $(WIN_BINARIES:%.exe=%.zip)
 COMPRESSED_TARGETS = $(COMPRESSED_BINARIES:%=target/%)
@@ -24,7 +24,8 @@ LDFLAGS = -ldflags '-s -w -X main.Version=$(NEWTAG) -X main.Githash=$(GITHASH)'
 all: $(BINARY)
 
 target/linux-amd64-$(BINARY) \
-target/darwin-amd64-$(BINARY) \
+target/linux-arm64-$(BINARY) \
+target/darwin-arm64-$(BINARY) \
 target/windows-amd64-$(BINARY).exe:
 	CGO_ENABLED=0 GOOS=$(OS) GOARCH=$(ARCH) go build $(LDFLAGS) -o "$@"
 
