@@ -3,3 +3,4 @@ gen
 target/
 .playwright-mcp/
 coverage.out
+.goosehints
